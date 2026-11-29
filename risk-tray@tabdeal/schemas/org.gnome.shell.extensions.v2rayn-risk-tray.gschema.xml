@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.v2rayn-risk-tray" path="/org/gnome/shell/extensions/v2rayn-risk-tray/">
+    <key name="refresh-interval" type="u">
+      <default>300</default>
+      <summary>Automatic exit IP refresh interval in seconds</summary>
+    </key>
+  </schema>
+</schemalist>

@@ -13,11 +13,6 @@ import urllib.request
 import ctypes
 import ctypes.util
 
-import gi
-gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk, GLib, GdkPixbuf
-
-
 def _gtk_pointer(widget):
     """Get the underlying GtkWidget pointer for the C AppIndicator API."""
     capsule = getattr(widget, "__gpointer__", None)
@@ -276,5 +271,11 @@ if __name__ == "__main__":
         except Exception as exc:
             print(json.dumps({"error": str(exc)}))
         raise SystemExit(0)
+
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk, GLib, GdkPixbuf
+
     RiskTray()
     Gtk.main()
