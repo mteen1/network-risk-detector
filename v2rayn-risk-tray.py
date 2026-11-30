@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Small GTK tray companion for v2rayN exit-IP and Scamalytics checks."""
+"""Small tray companion for exit-IP and Scamalytics checks."""
 
 import html
 import ipaddress
@@ -35,7 +35,7 @@ def _new_appindicator(menu):
         api.app_indicator_new.restype = ctypes.c_void_p
         api.app_indicator_set_status.argtypes = [ctypes.c_void_p, ctypes.c_int]
         api.app_indicator_set_menu.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        indicator = api.app_indicator_new(b"v2rayn-risk", b"network-transmit-receive", 0)
+        indicator = api.app_indicator_new(b"network-risk-detector", b"security-high", 0)
         menu_ptr = _gtk_pointer(menu)
         if not indicator or not menu_ptr:
             return None
@@ -47,8 +47,9 @@ def _new_appindicator(menu):
 
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_PROXY = os.environ.get("V2RAYN_PROXY", "http://127.0.0.1:10809")
 IP_URL = "https://api.ipify.org"
+DEFAULT_PROXY_PORT = 10809
+COMMON_PROXY_PORTS = (10809, 10808, 7890, 7891, 8080, 3128)
 
 
 def bool_value(value):
@@ -79,14 +80,66 @@ def parse_scamalytics(page):
     }
 
 
-def fetch(url, proxy=None):
+def normalize_port(value):
+    if value is None or str(value).strip() == "":
+        return None
+    port = int(str(value).strip())
+    if not 1 <= port <= 65535:
+        raise ValueError("proxy port must be between 1 and 65535")
+    return port
+
+
+def proxy_for_port(port):
+    return f"http://127.0.0.1:{normalize_port(port)}"
+
+
+def configured_port():
+    value = os.environ.get("RISK_DETECTOR_PROXY_PORT")
+    if value:
+        return normalize_port(value)
+    # Keep existing installations working when they still set V2RAYN_PROXY.
+    legacy = os.environ.get("V2RAYN_PROXY")
+    if legacy:
+        match = re.search(r":(\d+)(?:/|$)", legacy)
+        if match:
+            return normalize_port(match.group(1))
+    return DEFAULT_PROXY_PORT
+
+
+def fetch(url, proxy=None, timeout=20):
     handlers = []
     if proxy:
         handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
     opener = urllib.request.build_opener(*handlers)
-    request = urllib.request.Request(url, headers={"User-Agent": "v2rayn-risk-tray/1.0"})
-    with opener.open(request, timeout=20) as response:
+    request = urllib.request.Request(url, headers={"User-Agent": "network-risk-detector/1.0"})
+    with opener.open(request, timeout=timeout) as response:
         return response.read().decode("utf-8", "replace")
+
+
+def detect_proxy():
+    """Return the first local HTTP proxy that can fetch the public IP."""
+    configured = os.environ.get("RISK_DETECTOR_PROXY_PORT")
+    ports = [normalize_port(configured)] if configured else list(COMMON_PROXY_PORTS)
+    for port in ports:
+        try:
+            fetch(IP_URL, proxy_for_port(port), timeout=2)
+            return port
+        except Exception:
+            continue
+    return None
+
+
+def connection(mode="auto", proxy_port=None):
+    mode = (mode or "auto").strip().lower()
+    if mode not in {"auto", "proxy", "tun"}:
+        raise ValueError("mode must be auto, proxy, or tun")
+    if mode == "tun":
+        return None, "tun"
+    if mode == "proxy":
+        port = normalize_port(proxy_port) or configured_port()
+        return proxy_for_port(port), f"proxy:{port}"
+    port = detect_proxy()
+    return (proxy_for_port(port), f"proxy:{port}") if port else (None, "tun")
 
 
 def check_ip(ip, proxy=None):
@@ -130,6 +183,10 @@ def _menu_label_item(markup):
 
 class RiskTray:
     def __init__(self):
+        self.proxy, self.connection_name = connection(
+            os.environ.get("RISK_DETECTOR_MODE", "auto"),
+            os.environ.get("RISK_DETECTOR_PROXY_PORT"),
+        )
         self.current_ip = None
         self.status = "Starting..."
         self.menu = Gtk.Menu()
@@ -140,9 +197,9 @@ class RiskTray:
         if self.appindicator:
             self.indicator = None
         else:
-            self.indicator = Gtk.StatusIcon.new_from_icon_name("network-transmit-receive")
-            self.indicator.set_title("v2rayN Risk")
-            self.indicator.set_tooltip_text("v2rayN Risk: checking exit IP")
+            self.indicator = Gtk.StatusIcon.new_from_icon_name("security-high")
+            self.indicator.set_title("Network Risk Detector")
+            self.indicator.set_tooltip_text("Network Risk Detector: checking exit IP")
             self.indicator.connect("popup-menu", self.on_popup)
             self.indicator.connect("activate", self.on_activate)
         GLib.idle_add(self.refresh_exit_ip)
@@ -180,8 +237,8 @@ class RiskTray:
 
     def _refresh_worker(self):
         try:
-            ip = fetch(IP_URL, DEFAULT_PROXY).strip()
-            result = check_ip(ip)
+            ip = fetch(IP_URL, self.proxy).strip()
+            result = check_ip(ip, self.proxy)
             GLib.idle_add(self.show_result, ip, result)
         except Exception as exc:
             GLib.idle_add(self.show_error, str(exc))
@@ -210,7 +267,7 @@ class RiskTray:
             f'<span foreground="#ea4335"><b>Error:</b> {html.escape(message[:90])}</span>'
         )
         if self.indicator:
-            self.indicator.set_tooltip_text("v2rayN Risk: check failed")
+            self.indicator.set_tooltip_text("Network Risk Detector: check failed")
         return False
 
     def show_lookup(self):
@@ -233,7 +290,7 @@ class RiskTray:
 
     def _lookup_worker(self, ip):
         try:
-            result = check_ip(ip)
+            result = check_ip(ip, self.proxy)
             GLib.idle_add(self.show_lookup_result, ip, result)
         except Exception as exc:
             GLib.idle_add(self.show_error, str(exc))
@@ -262,12 +319,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--exit-ip", action="store_true")
     parser.add_argument("--check")
+    parser.add_argument("--mode", choices=("auto", "proxy", "tun"), default=os.environ.get("RISK_DETECTOR_MODE", "auto"))
+    parser.add_argument("--proxy-port", type=normalize_port)
     args = parser.parse_args()
     if args.exit_ip or args.check:
         try:
-            ip = args.check or fetch(IP_URL, DEFAULT_PROXY).strip()
-            result = check_ip(ip)
-            print(json.dumps({"ip": ip, **result}))
+            proxy, connection_name = connection(args.mode, args.proxy_port)
+            ip = args.check or fetch(IP_URL, proxy).strip()
+            result = check_ip(ip, proxy)
+            print(json.dumps({"ip": ip, "connection": connection_name, **result}))
         except Exception as exc:
             print(json.dumps({"error": str(exc)}))
         raise SystemExit(0)

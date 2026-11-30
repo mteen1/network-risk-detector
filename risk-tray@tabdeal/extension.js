@@ -8,6 +8,8 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 const INTERVAL_KEY = 'refresh-interval';
+const MODE_KEY = 'connection-mode';
+const PORT_KEY = 'proxy-port';
 const INTERVALS = [
     [0, 'Off'],
     [60, 'Every minute'],
@@ -49,9 +51,17 @@ function run(argv, callback) {
     });
 }
 
+function checkArgs(helper, settings, extra = []) {
+    const mode = settings.get_string(MODE_KEY);
+    const args = ['/usr/bin/python3', helper, ...extra, '--mode', mode];
+    if (mode === 'proxy')
+        args.push('--proxy-port', String(settings.get_uint(PORT_KEY)));
+    return args;
+}
+
 const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button {
     _init(settings, helper) {
-        super._init(0.0, 'v2rayN Risk');
+        super._init(0.0, 'Network Risk Detector');
         this._helper = helper;
         this._settings = settings;
         this._refreshSource = 0;
@@ -80,16 +90,43 @@ const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button
             return [seconds, item];
         });
         this.menu.addMenuItem(autoRefresh);
+        const modeMenu = new PopupMenu.PopupSubMenuMenuItem('Connection mode');
+        const modeItems = [['auto', 'Auto-detect proxy'], ['proxy', 'HTTP proxy port'], ['tun', 'TUN mode']].map(([value, label]) => {
+            const item = new PopupMenu.PopupMenuItem(label);
+            item.connect('activate', () => settings.set_string(MODE_KEY, value));
+            modeMenu.menu.addMenuItem(item);
+            return [value, item];
+        });
+        this.menu.addMenuItem(modeMenu);
+        const port = new PopupMenu.PopupMenuItem('Set proxy port...');
+        port.connect('activate', () => {
+            run(['/usr/bin/zenity', '--entry', '--title=Network Risk Detector', '--text=Enter local HTTP proxy port', `--entry-text=${settings.get_uint(PORT_KEY)}`], result => {
+                const value = Number(result.ip);
+                if (Number.isInteger(value) && value > 0 && value <= 65535)
+                    settings.set_uint(PORT_KEY, value);
+            });
+        });
+        this.menu.addMenuItem(port);
         const updateInterval = () => {
             const seconds = settings.get_uint(INTERVAL_KEY);
             for (const [value, item] of intervalItems)
                 item.setOrnament(value === seconds ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
             this._scheduleRefresh(seconds);
         };
+        const updateMode = () => {
+            const value = settings.get_string(MODE_KEY);
+            for (const [mode, item] of modeItems)
+                item.setOrnament(mode === value ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
+            this.refresh();
+        };
         const settingsId = settings.connect(`changed::${INTERVAL_KEY}`, updateInterval);
+        const modeId = settings.connect(`changed::${MODE_KEY}`, updateMode);
+        const portId = settings.connect(`changed::${PORT_KEY}`, () => this.refresh());
         this.connect('destroy', () => {
             this._destroyed = true;
             settings.disconnect(settingsId);
+            settings.disconnect(modeId);
+            settings.disconnect(portId);
             this._scheduleRefresh(0);
         });
         const custom = new PopupMenu.PopupMenuItem('Check an IP...');
@@ -97,6 +134,7 @@ const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button
         this.menu.addMenuItem(custom);
         this.menu.connect('open-state-changed', (_menu, open) => { if (open) this.refresh(); });
         updateInterval();
+        updateMode();
         this.refresh();
     }
 
@@ -118,7 +156,7 @@ const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button
             return;
         this._refreshPending = true;
         const version = this._lookupVersion;
-        run(['/usr/bin/python3', this._helper, '--exit-ip'], result => {
+        run(checkArgs(this._helper, this._settings, ['--exit-ip']), result => {
             this._refreshPending = false;
             if (!this._destroyed && version === this._lookupVersion)
                 this.show(result);
@@ -130,14 +168,14 @@ const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button
             return;
         this._customLookupPending = true;
         this._lookupVersion++;
-        run(['/usr/bin/zenity', '--entry', '--title=v2rayN Risk', '--text=Enter an IP address'], result => {
+        run(['/usr/bin/zenity', '--entry', '--title=Network Risk Detector', '--text=Enter an IP address'], result => {
             if (this._destroyed)
                 return;
             if (!result.ip) {
                 this._customLookupPending = false;
                 return;
             }
-            run(['/usr/bin/python3', this._helper, '--check', result.ip], checked => {
+            run(checkArgs(this._helper, this._settings, ['--check', result.ip]), checked => {
                 this._customLookupPending = false;
                 if (!this._destroyed)
                     this.show(checked, 'IP lookup');
