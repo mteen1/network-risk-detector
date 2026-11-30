@@ -1,5 +1,5 @@
 [Unit]
-Description=v2rayN exit IP and Scamalytics tray
+Description=Network exit IP and Scamalytics risk detector
 After=graphical-session.target
 
 [Service]

@@ -50,9 +50,9 @@ if [[ ":${XDG_CURRENT_DESKTOP:-}:" == *:GNOME:* ]]; then
     systemctl --user disable --now v2rayn-risk-tray.service
   fi
   if gnome-extensions enable "$EXTENSION_ID" 2>/dev/null; then
-    echo "v2rayN Risk Tray installed. Log out and back in if GNOME is still showing an older version."
+    echo "Network Risk Detector installed. Log out and back in if GNOME is still showing an older version."
   else
-    echo "v2rayN Risk Tray installed. Log out and back in, then enable it in the Extensions app."
+    echo "Network Risk Detector installed. Log out and back in, then enable it in the Extensions app."
   fi
   exit 0
 fi
@@ -65,4 +65,4 @@ sed "s|@INSTALL_DIR@|$INSTALL_DIR|g" "$staging/v2rayn-risk-tray.service" > "$SER
 
 systemctl --user daemon-reload
 systemctl --user enable --now v2rayn-risk-tray.service
-echo "v2rayN Risk Tray installed and started."
+echo "Network Risk Detector installed and started."

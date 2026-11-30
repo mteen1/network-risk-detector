@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=v2rayN Risk Tray
-Comment=Show v2rayN exit IP and Scamalytics risk
+Name=Network Risk Detector
+Comment=Show exit IP and Scamalytics network risk
 Exec=/usr/bin/python3 /home/mason/personal/tools/v2rayn-risk-tray/v2rayn-risk-tray.py
 Terminal=false
 X-GNOME-Autostart-enabled=true

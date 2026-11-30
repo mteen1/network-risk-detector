@@ -5,5 +5,13 @@
       <default>300</default>
       <summary>Automatic exit IP refresh interval in seconds</summary>
     </key>
+    <key name="connection-mode" type="s">
+      <default>'auto'</default>
+      <summary>How the detector reaches the internet</summary>
+    </key>
+    <key name="proxy-port" type="u">
+      <default>10809</default>
+      <summary>Local HTTP proxy port</summary>
+    </key>
   </schema>
 </schemalist>
