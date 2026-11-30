@@ -29,6 +29,20 @@ function scoreBadge(score) {
     return `${marker} Fraud score: ${score}`;
 }
 
+function countryFlag(countryCode) {
+    const code = String(countryCode || '').trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(code))
+        return '';
+    return [...code].map(letter => String.fromCodePoint(0x1F1E6 + letter.charCodeAt(0) - 65)).join('');
+}
+
+function locationLabel(result) {
+    const place = [result.city, result.country]
+        .filter(value => value && value.trim() && value.trim().toLowerCase() !== 'n/a')
+        .join(', ');
+    return [countryFlag(result.country_code), place].filter(Boolean).join(' ') || 'Location unavailable';
+}
+
 function run(argv, callback) {
     let proc;
     try {
@@ -69,7 +83,11 @@ const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button
         this._customLookupPending = false;
         this._lookupVersion = 0;
         this._destroyed = false;
-        this.add_child(new St.Icon({icon_name: 'security-high-symbolic', style_class: 'system-status-icon'}));
+        const panelBox = new St.BoxLayout({style_class: 'panel-status-menu-box'});
+        panelBox.add_child(new St.Icon({icon_name: 'security-high-symbolic', style_class: 'system-status-icon'}));
+        this.panelLocation = new St.Label({text: '...'});
+        panelBox.add_child(this.panelLocation);
+        this.add_child(panelBox);
         this.status = new PopupMenu.PopupMenuItem('Checking exit IP...', {reactive: false});
         this.status.label.clutter_text.ellipsize = 3;
         this.menu.addMenuItem(this.status);
@@ -186,10 +204,13 @@ const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button
     show(result, label = 'Exit IP') {
         if (result.error) {
             this.status.label.text = `Risk error: ${result.error}`;
+            this.panelLocation.text = 'Error';
             this.riskDetails.actor.hide();
             return;
         }
-        this.status.label.text = `${label}: ${result.ip}`;
+        const location = locationLabel(result);
+        this.status.label.text = `${label}: ${result.ip} | ${location}`;
+        this.panelLocation.text = location;
         this.riskDetails.label.text = [
             scoreBadge(result.score),
             riskBadge('VPN', result.vpn),

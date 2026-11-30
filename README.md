@@ -1,6 +1,6 @@
 # Network Risk Detector
 
-A Linux tray companion that checks the exit IP and shows the Scamalytics fraud score, VPN, datacenter, and residential proxy indicators.
+A Linux tray companion that checks the exit IP and shows its Scamalytics city, country, country flag, fraud score, VPN, datacenter, and residential proxy indicators.
 
 ## Install
 
@@ -17,7 +17,7 @@ The installer installs missing dependencies on Ubuntu and Debian. On other distr
 
 ## Use the tray
 
-Open the menu to see the exit IP and its risk indicators. Select **Refresh exit IP** to run a check or **Check an IP...** to look up another address.
+Open the menu to see the exit IP, city, country, country flag, and its risk indicators. On GNOME, the location is also shown beside the shield in the top bar. Select **Refresh exit IP** to run a check or **Check an IP...** to look up another address.
 
 On GNOME, **Auto refresh** lets you choose Off, 1 minute, 5 minutes, 15 minutes, or 30 minutes. The default is 5 minutes. Off disables periodic checks. Opening the menu and selecting **Refresh exit IP** still trigger checks.
 

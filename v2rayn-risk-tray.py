@@ -76,8 +76,26 @@ def parse_scamalytics(page):
         "residential_proxy": bool_value(values.get("Residential Proxy", "")),
         "datacenter": bool_value(values.get("Datacenter", values.get("Server", ""))),
         "country": values.get("Country Name", values.get("Country", "")),
+        "country_code": values.get("Country Code", "").upper(),
+        "city": values.get("City", ""),
         "isp": values.get("ISP Name", values.get("Organization Name", values.get("ISP", ""))),
     }
+
+
+def country_flag(country_code):
+    """Convert Scamalytics' two-letter country code to a flag emoji."""
+    code = (country_code or "").strip().upper()
+    if len(code) != 2 or not code.isascii() or not code.isalpha():
+        return ""
+    return "".join(chr(0x1F1E6 + ord(letter) - ord("A")) for letter in code)
+
+
+def location_label(result):
+    city = result.get("city", "").strip()
+    country = result.get("country", "").strip()
+    flag = country_flag(result.get("country_code", ""))
+    place = ", ".join(part for part in (city, country) if part and part.lower() != "n/a")
+    return f"{flag} {place}".strip() if place else "Location unavailable"
 
 
 def normalize_port(value):
@@ -246,7 +264,7 @@ class RiskTray:
     def show_result(self, ip, result):
         self.current_ip = ip
         score = result.get("score")
-        self.ip_item._risk_label.set_text(f"Exit IP: {ip}")
+        self.ip_item._risk_label.set_text(f"Exit IP: {ip} | {location_label(result)}")
         self.risk_item._risk_label.set_text(
             " | ".join(
                 [
@@ -258,7 +276,9 @@ class RiskTray:
             )
         )
         if self.indicator:
-            self.indicator.set_tooltip_text(f"Exit IP: {ip} | Fraud score: {score if score is not None else '?'}")
+            self.indicator.set_tooltip_text(
+                f"Exit IP: {ip} | {location_label(result)} | Fraud score: {score if score is not None else '?'}"
+            )
         return False
 
     def show_error(self, message):
@@ -308,6 +328,8 @@ class RiskTray:
             f"Residential proxy: {'Yes' if result['residential_proxy'] else 'No'}\n"
             f"VPN: {'Yes' if result['vpn'] else 'No'}\n"
             f"Country: {result['country'] or 'unknown'}\n"
+            f"City: {result.get('city') or 'unknown'}\n"
+            f"Country code: {result.get('country_code') or 'unknown'}\n"
             f"ISP/Organization: {result['isp'] or 'unknown'}"
         )
         dialog.run()
