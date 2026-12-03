@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_URL="${V2RAYN_RISK_TRAY_URL:-https://raw.githubusercontent.com/mteen1/v2rayn-risk-tray/main}"
+REPO_URL="${V2RAYN_RISK_TRAY_URL:-https://raw.githubusercontent.com/mteen1/network-risk-detector/master}"
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 INSTALL_DIR="$DATA_HOME/v2rayn-risk-tray"
 SERVICE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
@@ -57,7 +57,7 @@ if [[ ":${XDG_CURRENT_DESKTOP:-}:" == *:GNOME:* ]]; then
   exit 0
 fi
 
-install_packages python3-gi gir1.2-gtk-3.0 libayatana-appindicator3-1
+install_packages python3-gi fonts-noto-color-emoji gir1.2-gtk-3.0 libayatana-appindicator3-1
 curl -fsSL "$REPO_URL/systemd/v2rayn-risk-tray.service" -o "$staging/v2rayn-risk-tray.service"
 mkdir -p "$INSTALL_DIR" "$SERVICE_DIR"
 install -m 755 "$staging/v2rayn-risk-tray.py" "$INSTALL_DIR/"

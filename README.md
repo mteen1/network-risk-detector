@@ -7,17 +7,17 @@ A Linux tray companion that checks the exit IP and shows its Scamalytics city, c
 Run this from a terminal in your desktop session:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/mteen1/v2rayn-risk-tray/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/mteen1/network-risk-detector/master/install.sh | bash
 ```
 
-- **GNOME** gets the shield icon in the GNOME Shell top bar. The installer turns off the old standalone service if it finds one. If the icon does not appear, log out and back in, then enable **Network Risk Detector** in the Extensions app. Log out and back in after upgrading an active extension to load the new code.
+- **GNOME** gets the exit country flag in the GNOME Shell top bar. The installer turns off the old standalone service if it finds one. If the icon does not appear, log out and back in, then enable **Network Risk Detector** in the Extensions app. Log out and back in after upgrading an active extension to load the new code.
 - **Other Linux desktops** get the standalone tray app as a user systemd service. The desktop needs compatible tray support.
 
-The installer installs missing dependencies on Ubuntu and Debian. On other distributions, the GNOME extension requires Python 3, `glib-compile-schemas`, and Zenity for manual IP lookups. The standalone app requires Python 3 with PyGObject, GTK 3, and a user systemd session. It supports Ayatana AppIndicator where available.
+The installer installs missing dependencies on Ubuntu and Debian. On other distributions, the GNOME extension requires Python 3, `glib-compile-schemas`, and Zenity for manual IP lookups. The standalone app requires Python 3 with PyGObject, GTK 3, an emoji font, and a user systemd session. It supports Ayatana AppIndicator where available.
 
 ## Use the tray
 
-Open the menu to see the exit IP, city, country, country flag, and its risk indicators. On GNOME, the location is also shown beside the shield in the top bar. Select **Refresh exit IP** to run a check or **Check an IP...** to look up another address.
+Open the menu to see the exit IP, city, country, country flag, and its risk indicators. The closed tray shows only the flag when the exit country is known. Select **Refresh exit IP** to run a check or **Check an IP...** to look up another address. Its result stays in a separate window until you dismiss it with **OK**, even while the exit IP refreshes.
 
 On GNOME, **Auto refresh** lets you choose Off, 1 minute, 5 minutes, 15 minutes, or 30 minutes. The default is 5 minutes. Off disables periodic checks. Opening the menu and selecting **Refresh exit IP** still trigger checks.
 

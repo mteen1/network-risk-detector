@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import re
+import tempfile
 import threading
 import urllib.parse
 import urllib.request
@@ -35,7 +36,8 @@ def _new_appindicator(menu):
         api.app_indicator_new.restype = ctypes.c_void_p
         api.app_indicator_set_status.argtypes = [ctypes.c_void_p, ctypes.c_int]
         api.app_indicator_set_menu.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        indicator = api.app_indicator_new(b"network-risk-detector", b"security-high", 0)
+        api.app_indicator_set_icon_full.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p]
+        indicator = api.app_indicator_new(b"network-risk-detector", b"network-workgroup", 0)
         menu_ptr = _gtk_pointer(menu)
         if not indicator or not menu_ptr:
             return None
@@ -90,12 +92,30 @@ def country_flag(country_code):
     return "".join(chr(0x1F1E6 + ord(letter) - ord("A")) for letter in code)
 
 
+def flag_pixbuf(flag):
+    window = Gtk.OffscreenWindow()
+    window.set_default_size(64, 64)
+    window.set_app_paintable(True)
+    visual = window.get_screen().get_rgba_visual()
+    if visual:
+        window.set_visual(visual)
+    label = Gtk.Label()
+    label.set_markup(f'<span font_desc="emoji 32">{flag}</span>')
+    window.add(label)
+    window.show_all()
+    try:
+        window.get_window().process_updates(True)
+        return window.get_pixbuf()
+    finally:
+        window.destroy()
+
+
 def location_label(result):
     city = result.get("city", "").strip()
     country = result.get("country", "").strip()
     flag = country_flag(result.get("country_code", ""))
     place = ", ".join(part for part in (city, country) if part and part.lower() != "n/a")
-    return f"{flag} {place}".strip() if place else "Location unavailable"
+    return f"{flag} {place}".strip() if place else "Location unavailable"
 
 
 def normalize_port(value):
@@ -213,9 +233,10 @@ class RiskTray:
         # is retained as a fallback for desktops that still support legacy trays.
         self.appindicator = _new_appindicator(self.menu)
         if self.appindicator:
+            self.icon_dir = tempfile.TemporaryDirectory(prefix="risk-tray-")
             self.indicator = None
         else:
-            self.indicator = Gtk.StatusIcon.new_from_icon_name("security-high")
+            self.indicator = Gtk.StatusIcon.new_from_icon_name("network-workgroup")
             self.indicator.set_title("Network Risk Detector")
             self.indicator.set_tooltip_text("Network Risk Detector: checking exit IP")
             self.indicator.connect("popup-menu", self.on_popup)
@@ -225,6 +246,7 @@ class RiskTray:
     def build_menu(self):
         self.menu = Gtk.Menu()
         self.ip_item = _menu_label_item("Exit IP: checking...")
+        self.ip_item._risk_label.set_margin_top(6)
         self.menu.append(self.ip_item)
         self.risk_item = _menu_label_item("Risk: not checked")
         self.menu.append(self.risk_item)
@@ -245,7 +267,7 @@ class RiskTray:
         self.menu.popup(None, None, Gtk.StatusIcon.position_menu, self.indicator, button, activate_time)
 
     def on_activate(self, *_):
-        self.show_lookup()
+        self.on_popup(self.indicator, 0, Gtk.get_current_event_time())
 
     def refresh_exit_ip(self):
         self.status = "Checking exit IP..."
@@ -261,10 +283,26 @@ class RiskTray:
         except Exception as exc:
             GLib.idle_add(self.show_error, str(exc))
 
+    def set_tray_flag(self, country_code=""):
+        flag = country_flag(country_code)
+        if self.appindicator:
+            api, indicator = self.appindicator
+            icon = "network-workgroup"
+            if flag:
+                icon = os.path.join(self.icon_dir.name, country_code.strip().upper() + ".png")
+                if not os.path.exists(icon):
+                    flag_pixbuf(flag).savev(icon, "png", [], [])
+            api.app_indicator_set_icon_full(indicator, os.fsencode(icon), b"Exit IP location")
+        elif flag:
+            self.indicator.set_from_pixbuf(flag_pixbuf(flag))
+        else:
+            self.indicator.set_from_icon_name("network-workgroup")
+
     def show_result(self, ip, result):
+        self.set_tray_flag(result.get("country_code"))
         self.current_ip = ip
         score = result.get("score")
-        self.ip_item._risk_label.set_text(f"Exit IP: {ip} | {location_label(result)}")
+        self.ip_item._risk_label.set_text(f"Exit IP: {ip}\n{location_label(result)}")
         self.risk_item._risk_label.set_text(
             " | ".join(
                 [
@@ -282,6 +320,7 @@ class RiskTray:
         return False
 
     def show_error(self, message):
+        self.set_tray_flag()
         self.ip_item._risk_label.set_markup("<b>Exit IP:</b> unavailable")
         self.risk_item._risk_label.set_markup(
             f'<span foreground="#ea4335"><b>Error:</b> {html.escape(message[:90])}</span>'
@@ -313,7 +352,16 @@ class RiskTray:
             result = check_ip(ip, self.proxy)
             GLib.idle_add(self.show_lookup_result, ip, result)
         except Exception as exc:
-            GLib.idle_add(self.show_error, str(exc))
+            GLib.idle_add(self.show_lookup_error, ip, str(exc))
+
+    def show_lookup_error(self, ip, message):
+        dialog = Gtk.MessageDialog(
+            message_type=Gtk.MessageType.ERROR, buttons=Gtk.ButtonsType.OK, text=f"IP lookup: {ip}"
+        )
+        dialog.format_secondary_text(message)
+        dialog.run()
+        dialog.destroy()
+        return False
 
     def show_lookup_result(self, ip, result):
         score = result.get("score")
@@ -357,7 +405,7 @@ if __name__ == "__main__":
     import gi
 
     gi.require_version("Gtk", "3.0")
-    from gi.repository import Gtk, GLib, GdkPixbuf
+    from gi.repository import GLib, Gtk
 
     RiskTray()
     Gtk.main()

@@ -1,3 +1,4 @@
+import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
@@ -40,28 +41,38 @@ function locationLabel(result) {
     const place = [result.city, result.country]
         .filter(value => value && value.trim() && value.trim().toLowerCase() !== 'n/a')
         .join(', ');
-    return [countryFlag(result.country_code), place].filter(Boolean).join(' ') || 'Location unavailable';
+    return [countryFlag(result.country_code), place].filter(Boolean).join(' ') || 'Location unavailable';
 }
 
-function run(argv, callback) {
+function riskLines(result) {
+    return [
+        scoreBadge(result.score),
+        riskBadge('VPN', result.vpn),
+        riskBadge('Datacenter', result.datacenter),
+        riskBadge('Residential proxy', result.residential_proxy),
+    ];
+}
+
+function run(argv, callback, json = false) {
     let proc;
     try {
-        proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_MERGE);
+        proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
     } catch (e) {
         callback({error: e.message});
         return;
     }
     proc.communicate_utf8_async(null, null, (_p, result) => {
+        let response;
         try {
-            const [, out] = proc.communicate_utf8_finish(result);
-            try {
-                callback(JSON.parse(out));
-            } catch (_e) {
-                callback({ip: out.trim()});
-            }
+            const [, out, err] = proc.communicate_utf8_finish(result);
+            if (!proc.get_successful())
+                response = {error: err.trim() || 'Command did not complete'};
+            else
+                response = json ? JSON.parse(out) : {ip: out.trim()};
         } catch (e) {
-            callback({error: e.message});
+            response = {error: e.message};
         }
+        callback(response);
     });
 }
 
@@ -81,15 +92,15 @@ const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button
         this._refreshSource = 0;
         this._refreshPending = false;
         this._customLookupPending = false;
-        this._lookupVersion = 0;
         this._destroyed = false;
-        const panelBox = new St.BoxLayout({style_class: 'panel-status-menu-box'});
-        panelBox.add_child(new St.Icon({icon_name: 'security-high-symbolic', style_class: 'system-status-icon'}));
-        this.panelLocation = new St.Label({text: '...'});
-        panelBox.add_child(this.panelLocation);
-        this.add_child(panelBox);
+        this.panelFlag = new St.Label({
+            text: '🌐',
+            y_align: Clutter.ActorAlign.CENTER,
+            style: 'padding: 0 4px;',
+        });
+        this.add_child(this.panelFlag);
         this.status = new PopupMenu.PopupMenuItem('Checking exit IP...', {reactive: false});
-        this.status.label.clutter_text.ellipsize = 3;
+        this.status.set_style('padding-top: 10px;');
         this.menu.addMenuItem(this.status);
         this.riskDetails = new PopupMenu.PopupMenuItem('', {reactive: false});
         this.riskDetails.label.clutter_text.line_wrap = true;
@@ -170,22 +181,20 @@ const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button
     }
 
     refresh() {
-        if (this._destroyed || this._refreshPending || this._customLookupPending)
+        if (this._destroyed || this._refreshPending)
             return;
         this._refreshPending = true;
-        const version = this._lookupVersion;
         run(checkArgs(this._helper, this._settings, ['--exit-ip']), result => {
             this._refreshPending = false;
-            if (!this._destroyed && version === this._lookupVersion)
-                this.show(result);
-        });
+            if (!this._destroyed)
+                this.showExitResult(result);
+        }, true);
     }
 
     customLookup() {
         if (this._destroyed || this._customLookupPending)
             return;
         this._customLookupPending = true;
-        this._lookupVersion++;
         run(['/usr/bin/zenity', '--entry', '--title=Network Risk Detector', '--text=Enter an IP address'], result => {
             if (this._destroyed)
                 return;
@@ -194,29 +203,28 @@ const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button
                 return;
             }
             run(checkArgs(this._helper, this._settings, ['--check', result.ip]), checked => {
-                this._customLookupPending = false;
-                if (!this._destroyed)
-                    this.show(checked, 'IP lookup');
-            });
+                if (this._destroyed)
+                    return;
+                const lines = checked.error
+                    ? [`IP: ${result.ip}`, checked.error]
+                    : [`IP: ${checked.ip}`, locationLabel(checked), '', ...riskLines(checked)];
+                run(['/usr/bin/zenity', checked.error ? '--error' : '--info',
+                    '--title=IP lookup', '--no-markup', '--ok-label=OK', `--text=${lines.join('\n')}`],
+                () => { this._customLookupPending = false; });
+            }, true);
         });
     }
 
-    show(result, label = 'Exit IP') {
+    showExitResult(result) {
         if (result.error) {
             this.status.label.text = `Risk error: ${result.error}`;
-            this.panelLocation.text = 'Error';
+            this.panelFlag.text = '🌐';
             this.riskDetails.actor.hide();
             return;
         }
-        const location = locationLabel(result);
-        this.status.label.text = `${label}: ${result.ip} | ${location}`;
-        this.panelLocation.text = location;
-        this.riskDetails.label.text = [
-            scoreBadge(result.score),
-            riskBadge('VPN', result.vpn),
-            riskBadge('Datacenter', result.datacenter),
-            riskBadge('Residential proxy', result.residential_proxy),
-        ].join(' | ');
+        this.status.label.text = `Exit IP: ${result.ip}\n${locationLabel(result)}`;
+        this.panelFlag.text = countryFlag(result.country_code) || '🌐';
+        this.riskDetails.label.text = riskLines(result).join(' | ');
         this.riskDetails.actor.show();
     }
 });
