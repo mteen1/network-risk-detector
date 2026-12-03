@@ -4,6 +4,8 @@ import GLib from 'gi://GLib';
 import St from 'gi://St';
 import GObject from 'gi://GObject';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import {LookupClient} from './lookup.js';
+import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
@@ -53,45 +55,14 @@ function riskLines(result) {
     ];
 }
 
-function run(argv, callback, json = false) {
-    let proc;
-    try {
-        proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
-    } catch (e) {
-        callback({error: e.message});
-        return;
-    }
-    proc.communicate_utf8_async(null, null, (_p, result) => {
-        let response;
-        try {
-            const [, out, err] = proc.communicate_utf8_finish(result);
-            if (!proc.get_successful())
-                response = {error: err.trim() || 'Command did not complete'};
-            else
-                response = json ? JSON.parse(out) : {ip: out.trim()};
-        } catch (e) {
-            response = {error: e.message};
-        }
-        callback(response);
-    });
-}
-
-function checkArgs(helper, settings, extra = []) {
-    const mode = settings.get_string(MODE_KEY);
-    const args = ['/usr/bin/python3', helper, ...extra, '--mode', mode];
-    if (mode === 'proxy')
-        args.push('--proxy-port', String(settings.get_uint(PORT_KEY)));
-    return args;
-}
-
 const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button {
-    _init(settings, helper) {
+    _init(settings) {
         super._init(0.0, 'Network Risk Detector');
-        this._helper = helper;
+        this._client = new LookupClient();
         this._settings = settings;
         this._refreshSource = 0;
-        this._refreshPending = false;
-        this._customLookupPending = false;
+        this._refreshRequest = null;
+        this._dialog = null;
         this._destroyed = false;
         this.panelFlag = new St.Label({
             text: '🌐',
@@ -128,13 +99,16 @@ const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button
         });
         this.menu.addMenuItem(modeMenu);
         const port = new PopupMenu.PopupMenuItem('Set proxy port...');
-        port.connect('activate', () => {
-            run(['/usr/bin/zenity', '--entry', '--title=Network Risk Detector', '--text=Enter local HTTP proxy port', `--entry-text=${settings.get_uint(PORT_KEY)}`], result => {
-                const value = Number(result.ip);
-                if (Number.isInteger(value) && value > 0 && value <= 65535)
-                    settings.set_uint(PORT_KEY, value);
-            });
-        });
+        port.connect('activate', () => this.openEntry('Local HTTP proxy port',
+            String(settings.get_uint(PORT_KEY)), 'Save', (value, dialog, message) => {
+                const number = Number(value);
+                if (/^\d+$/.test(value) && number >= 1 && number <= 65535) {
+                    settings.set_uint(PORT_KEY, number);
+                    dialog.close();
+                } else {
+                    message.text = 'Enter a port between 1 and 65535.';
+                }
+            }));
         this.menu.addMenuItem(port);
         const updateInterval = () => {
             const seconds = settings.get_uint(INTERVAL_KEY);
@@ -146,13 +120,16 @@ const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button
             const value = settings.get_string(MODE_KEY);
             for (const [mode, item] of modeItems)
                 item.setOrnament(mode === value ? PopupMenu.Ornament.DOT : PopupMenu.Ornament.NONE);
-            this.refresh();
+            this.refresh(true);
         };
         const settingsId = settings.connect(`changed::${INTERVAL_KEY}`, updateInterval);
         const modeId = settings.connect(`changed::${MODE_KEY}`, updateMode);
-        const portId = settings.connect(`changed::${PORT_KEY}`, () => this.refresh());
+        const portId = settings.connect(`changed::${PORT_KEY}`, () => this.refresh(true));
         this.connect('destroy', () => {
             this._destroyed = true;
+            this._refreshRequest?.cancel();
+            this._dialog?.destroy();
+            this._client.destroy();
             settings.disconnect(settingsId);
             settings.disconnect(modeId);
             settings.disconnect(portId);
@@ -164,7 +141,6 @@ const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button
         this.menu.connect('open-state-changed', (_menu, open) => { if (open) this.refresh(); });
         updateInterval();
         updateMode();
-        this.refresh();
     }
 
     _scheduleRefresh(seconds) {
@@ -180,38 +156,76 @@ const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button
         }
     }
 
-    refresh() {
-        if (this._destroyed || this._refreshPending)
+    check(ip, cancellable) {
+        return this._client.check(ip, this._settings.get_string(MODE_KEY),
+            this._settings.get_uint(PORT_KEY), cancellable);
+    }
+
+    async refresh(replace = false) {
+        if (this._destroyed || (this._refreshRequest && !replace))
             return;
-        this._refreshPending = true;
-        run(checkArgs(this._helper, this._settings, ['--exit-ip']), result => {
-            this._refreshPending = false;
-            if (!this._destroyed)
+        this._refreshRequest?.cancel();
+        const request = new Gio.Cancellable();
+        this._refreshRequest = request;
+        try {
+            const result = await this.check(null, request);
+            if (!request.is_cancelled())
                 this.showExitResult(result);
-        }, true);
+        } catch (error) {
+            if (!request.is_cancelled())
+                this.showExitResult({error: error.message});
+        } finally {
+            if (request === this._refreshRequest)
+                this._refreshRequest = null;
+        }
+    }
+
+    openEntry(title, initial, action, submit) {
+        if (this._dialog || this._destroyed)
+            return;
+        this.menu.close();
+        const dialog = new ModalDialog.ModalDialog();
+        this._dialog = dialog;
+        dialog.connect('destroy', () => { this._dialog = null; });
+        const message = new St.Label({text: title, style: 'max-width: 32em;'});
+        message.clutter_text.line_wrap = true;
+        const entry = new St.Entry({text: initial, can_focus: true, accessible_name: title});
+        dialog.contentLayout.add_child(message);
+        dialog.contentLayout.add_child(entry);
+        const confirm = () => submit(entry.get_text().trim(), dialog, message, entry);
+        dialog.setButtons([
+            {label: 'Cancel', key: Clutter.KEY_Escape, action: () => dialog.close()},
+            {label: action, action: confirm},
+        ]);
+        entry.clutter_text.connect('activate', confirm);
+        dialog.setInitialKeyFocus(entry);
+        if (!dialog.open())
+            dialog.destroy();
     }
 
     customLookup() {
-        if (this._destroyed || this._customLookupPending)
-            return;
-        this._customLookupPending = true;
-        run(['/usr/bin/zenity', '--entry', '--title=Network Risk Detector', '--text=Enter an IP address'], result => {
-            if (this._destroyed)
+        this.openEntry('Enter an IP address', '', 'Check', async (ip, dialog, message, entry) => {
+            if (!entry.visible)
                 return;
-            if (!result.ip) {
-                this._customLookupPending = false;
-                return;
+            entry.hide();
+            message.text = 'Checking IP…';
+            const request = new Gio.Cancellable();
+            dialog.connect('destroy', () => request.cancel());
+            dialog.setButtons([{label: 'Cancel', key: Clutter.KEY_Escape, action: () => {
+                request.cancel();
+                dialog.close();
+            }}]);
+            let text;
+            try {
+                const result = await this.check(ip, request);
+                text = [`IP: ${result.ip}`, locationLabel(result), '', ...riskLines(result)].join('\n');
+            } catch (error) {
+                text = error.message;
             }
-            run(checkArgs(this._helper, this._settings, ['--check', result.ip]), checked => {
-                if (this._destroyed)
-                    return;
-                const lines = checked.error
-                    ? [`IP: ${result.ip}`, checked.error]
-                    : [`IP: ${checked.ip}`, locationLabel(checked), '', ...riskLines(checked)];
-                run(['/usr/bin/zenity', checked.error ? '--error' : '--info',
-                    '--title=IP lookup', '--no-markup', '--ok-label=OK', `--text=${lines.join('\n')}`],
-                () => { this._customLookupPending = false; });
-            }, true);
+            if (!request.is_cancelled()) {
+                message.text = text;
+                dialog.setButtons([{label: 'OK', default: true, action: () => dialog.close()}]);
+            }
         });
     }
 
@@ -231,8 +245,7 @@ const Indicator = GObject.registerClass(class Indicator extends PanelMenu.Button
 
 export default class RiskTrayExtension extends Extension {
     enable() {
-        const helper = GLib.build_filenamev([this.path, 'v2rayn-risk-tray.py']);
-        this._indicator = new Indicator(this.getSettings(), helper);
+        this._indicator = new Indicator(this.getSettings());
         Main.panel.addToStatusArea(this.uuid, this._indicator, 1, 'right');
     }
 

@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/mteen1/network-risk-detector/master
 - **GNOME** gets the exit country flag in the GNOME Shell top bar. The installer turns off the old standalone service if it finds one. If the icon does not appear, log out and back in, then enable **Network Risk Detector** in the Extensions app. Log out and back in after upgrading an active extension to load the new code.
 - **Other Linux desktops** get the standalone tray app as a user systemd service. The desktop needs compatible tray support.
 
-The installer installs missing dependencies on Ubuntu and Debian. On other distributions, the GNOME extension requires Python 3, `glib-compile-schemas`, and Zenity for manual IP lookups. The standalone app requires Python 3 with PyGObject, GTK 3, an emoji font, and a user systemd session. It supports Ayatana AppIndicator where available.
+The installer installs missing dependencies on Ubuntu and Debian. On other distributions, the GNOME extension requires the libsoup 3 GObject bindings and `glib-compile-schemas`. The standalone app requires Python 3 with PyGObject, GTK 3, an emoji font, and a user systemd session. It supports Ayatana AppIndicator where available.
 
 ## Use the tray
 
@@ -38,4 +38,12 @@ From a source checkout:
 ```bash
 /usr/bin/python3 v2rayn-risk-tray.py --exit-ip
 /usr/bin/python3 v2rayn-risk-tray.py --check 1.1.1.1
+```
+
+## Package the GNOME extension
+
+From the repository root, include the lookup module when building the extension ZIP:
+
+```bash
+gnome-extensions pack --force --extra-source=lookup.js risk-tray@tabdeal
 ```

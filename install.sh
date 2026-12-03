@@ -31,19 +31,19 @@ install_packages() {
 
 staging=$(mktemp -d)
 trap 'rm -rf -- "$staging"' EXIT
-curl -fsSL "$REPO_URL/v2rayn-risk-tray.py" -o "$staging/v2rayn-risk-tray.py"
 
 if [[ ":${XDG_CURRENT_DESKTOP:-}:" == *:GNOME:* ]]; then
-  install_packages python3 libglib2.0-bin zenity
+  install_packages libglib2.0-bin gir1.2-soup-3.0
   mkdir -p "$staging/schemas"
   curl -fsSL "$REPO_URL/$EXTENSION_ID/extension.js" -o "$staging/extension.js"
+  curl -fsSL "$REPO_URL/$EXTENSION_ID/lookup.js" -o "$staging/lookup.js"
   curl -fsSL "$REPO_URL/$EXTENSION_ID/metadata.json" -o "$staging/metadata.json"
   curl -fsSL "$REPO_URL/$EXTENSION_ID/schemas/$SCHEMA" -o "$staging/schemas/$SCHEMA"
   glib-compile-schemas --strict "$staging/schemas"
 
   install -d "$EXTENSION_DIR/schemas"
   install -m 644 "$staging/extension.js" "$staging/metadata.json" \
-    "$staging/v2rayn-risk-tray.py" "$EXTENSION_DIR/"
+    "$staging/lookup.js" "$EXTENSION_DIR/"
   install -m 644 "$staging/schemas/$SCHEMA" "$staging/schemas/gschemas.compiled" "$EXTENSION_DIR/schemas/"
 
   if [[ $(systemctl --user show -p LoadState --value v2rayn-risk-tray.service) == loaded ]]; then
@@ -58,6 +58,7 @@ if [[ ":${XDG_CURRENT_DESKTOP:-}:" == *:GNOME:* ]]; then
 fi
 
 install_packages python3-gi fonts-noto-color-emoji gir1.2-gtk-3.0 libayatana-appindicator3-1
+curl -fsSL "$REPO_URL/v2rayn-risk-tray.py" -o "$staging/v2rayn-risk-tray.py"
 curl -fsSL "$REPO_URL/systemd/v2rayn-risk-tray.service" -o "$staging/v2rayn-risk-tray.service"
 mkdir -p "$INSTALL_DIR" "$SERVICE_DIR"
 install -m 755 "$staging/v2rayn-risk-tray.py" "$INSTALL_DIR/"
