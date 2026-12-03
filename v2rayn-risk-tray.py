@@ -181,9 +181,12 @@ def connection(mode="auto", proxy_port=None):
 
 
 def check_ip(ip, proxy=None):
-    ipaddress.ip_address(ip)
+    ip = ip.strip()
+    if ip.lower().startswith(("http://", "https://")):
+        ip = urllib.parse.urlsplit(ip).hostname or ""
+    ip = str(ipaddress.ip_address(ip))
     page = fetch("https://scamalytics.com/ip/" + urllib.parse.quote(ip), proxy)
-    return parse_scamalytics(page)
+    return {"ip": ip, **parse_scamalytics(page)}
 
 
 def _score_color(score):
@@ -350,7 +353,7 @@ class RiskTray:
     def _lookup_worker(self, ip):
         try:
             result = check_ip(ip, self.proxy)
-            GLib.idle_add(self.show_lookup_result, ip, result)
+            GLib.idle_add(self.show_lookup_result, result["ip"], result)
         except Exception as exc:
             GLib.idle_add(self.show_lookup_error, ip, str(exc))
 
@@ -397,7 +400,7 @@ if __name__ == "__main__":
             proxy, connection_name = connection(args.mode, args.proxy_port)
             ip = args.check or fetch(IP_URL, proxy).strip()
             result = check_ip(ip, proxy)
-            print(json.dumps({"ip": ip, "connection": connection_name, **result}))
+            print(json.dumps({"connection": connection_name, **result}))
         except Exception as exc:
             print(json.dumps({"error": str(exc)}))
         raise SystemExit(0)
