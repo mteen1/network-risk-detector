@@ -5,6 +5,26 @@ import Soup from 'gi://Soup?version=3.0';
 const EXIT_URL = 'https://api.ipify.org';
 const PROXY_PORTS = [10809, 10808, 7890, 7891, 8080, 3128];
 
+function localProxy(port) {
+    if (!Number.isInteger(port) || port < 1 || port > 65535)
+        throw new Error('Proxy port must be between 1 and 65535.');
+    return `http://127.0.0.1:${port}`;
+}
+
+function systemProxy(cancellable) {
+    const resolver = Gio.ProxyResolver.get_default();
+    return new Promise((resolve, reject) => {
+        resolver.lookup_async(EXIT_URL, cancellable, (source, result) => {
+            try {
+                const [first] = source.lookup_finish(result);
+                resolve(first && first !== 'direct://' ? first : null);
+            } catch (error) {
+                reject(error);
+            }
+        });
+    });
+}
+
 function normalizeIp(input) {
     let host = input.trim();
     if (/^https?:\/\//i.test(host))
@@ -42,10 +62,9 @@ export class LookupClient {
         this.sessions = new Map();
     }
 
-    async fetch(url, port, cancellable, timeout = 20) {
-        const key = `${port}:${timeout}`;
+    async fetch(url, proxy, cancellable, timeout = 20) {
+        const key = `${proxy}:${timeout}`;
         if (!this.sessions.has(key)) {
-            const proxy = port ? `http://127.0.0.1:${port}` : null;
             this.sessions.set(key, new Soup.Session({
                 proxy_resolver: Gio.SimpleProxyResolver.new(proxy, null),
                 timeout,
@@ -54,6 +73,9 @@ export class LookupClient {
         }
         const session = this.sessions.get(key);
         const message = Soup.Message.new('GET', url);
+        // A tunnel opened before a v2rayN profile switch can still use the old exit.
+        if (url === EXIT_URL)
+            message.add_flags(Soup.MessageFlags.NEW_CONNECTION);
         const bytes = await new Promise((resolve, reject) => {
             session.send_and_read_async(message, GLib.PRIORITY_DEFAULT, cancellable, (source, result) => {
                 try {
@@ -70,26 +92,27 @@ export class LookupClient {
 
     async check(input, mode, configuredPort, cancellable) {
         let ip = input === null ? null : normalizeIp(input);
-        let port = mode === 'proxy' ? configuredPort : 0;
+        let proxy = mode === 'proxy' ? localProxy(configuredPort) : null;
         if (mode === 'auto') {
             const override = GLib.getenv('RISK_DETECTOR_PROXY_PORT');
-            const ports = override ? [Number(override)] : PROXY_PORTS;
-            for (const candidate of ports) {
-                if (!Number.isInteger(candidate) || candidate < 1 || candidate > 65535)
-                    throw new Error('Proxy port must be between 1 and 65535.');
-                try {
-                    const exitIp = normalizeIp(await this.fetch(EXIT_URL, candidate, cancellable, 2));
-                    ip ??= exitIp;
-                    port = candidate;
-                    break;
-                } catch (error) {
-                    if (cancellable.is_cancelled())
-                        throw error;
+            proxy = override ? localProxy(Number(override)) : await systemProxy(cancellable);
+            if (!proxy) {
+                for (const candidate of PROXY_PORTS) {
+                    const route = localProxy(candidate);
+                    try {
+                        const exitIp = normalizeIp(await this.fetch(EXIT_URL, route, cancellable, 2));
+                        ip ??= exitIp;
+                        proxy = route;
+                        break;
+                    } catch (error) {
+                        if (cancellable.is_cancelled())
+                            throw error;
+                    }
                 }
             }
         }
-        ip ??= normalizeIp(await this.fetch(EXIT_URL, port, cancellable));
-        const page = await this.fetch(`https://scamalytics.com/ip/${encodeURIComponent(ip)}`, port, cancellable);
+        ip ??= normalizeIp(await this.fetch(EXIT_URL, proxy, cancellable));
+        const page = await this.fetch(`https://scamalytics.com/ip/${encodeURIComponent(ip)}`, proxy, cancellable);
         return {ip, ...parseRisk(page)};
     }
 

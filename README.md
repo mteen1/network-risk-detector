@@ -21,7 +21,7 @@ Open the menu to see the exit IP, city, country, country flag, and its risk indi
 
 On GNOME, **Auto refresh** lets you choose Off, 1 minute, 5 minutes, 15 minutes, or 30 minutes. The default is 5 minutes. Off disables periodic checks. Opening the menu and selecting **Refresh exit IP** still trigger checks.
 
-The connection menu supports **Auto-detect proxy**, **HTTP proxy port**, and **TUN mode**. Auto-detect probes common local HTTP proxy ports. For a fixed port, use the **Set proxy port...** menu item. TUN mode uses the normal system route, which is suitable when the VPN client has installed a TUN route.
+The connection menu supports **Auto-detect proxy**, **HTTP proxy port**, and **TUN mode**. On GNOME, auto-detect uses the configured system proxy. If that proxy is unreachable, the tray shows an error. When no system proxy is configured, it probes common local HTTP proxy ports. For a fixed port, use the **Set proxy port...** menu item. TUN mode uses the normal system route, which is suitable when the VPN client has installed a TUN route.
 
 For the standalone app, set `RISK_DETECTOR_MODE` to `auto`, `proxy`, or `tun`, and set `RISK_DETECTOR_PROXY_PORT` when using proxy mode:
 
